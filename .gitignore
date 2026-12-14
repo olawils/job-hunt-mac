@@ -1,0 +1,9 @@
+.build/
+build/
+DerivedData/
+*.xcodeproj/
+Local.env
+HANDOFF.md
+start-session.command
+.DS_Store
+xcuserdata/
