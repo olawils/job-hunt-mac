@@ -59,6 +59,7 @@ final class AppModel: ObservableObject {
     private var timer: Timer?
     private var trackerStamp: Date?
     private var cancelledStamp: Date?
+    private var sentByMeStamp: Date?
     private var reportsStamp: Date?
     private var sawRunning = false
     private var bag = Set<AnyCancellable>()
@@ -67,7 +68,8 @@ final class AppModel: ObservableObject {
     static let quietForDone: TimeInterval = Paths.argValue("--quiet-seconds").flatMap(Double.init) ?? 180
 
     var todayJobs: [Job] { jobs.filter { $0.date == day } }
-    var todayCounts: Counts { Counts(todayJobs) }
+    /// Today's rows, plus older rows the user marked as sent by hand today.
+    var todayCounts: Counts { Counts(jobs.filter { $0.date == day || $0.sentByMeDate == day }) }
 
     private init() {
         session.onExit = { [weak self] in self?.refresh() }
@@ -101,10 +103,20 @@ final class AppModel: ObservableObject {
         let fm = FileManager.default
         let tStamp = (try? fm.attributesOfItem(atPath: Paths.tracker.path))?[.modificationDate] as? Date
         let cStamp = (try? fm.attributesOfItem(atPath: Paths.cancelled.path))?[.modificationDate] as? Date
-        if tStamp != trackerStamp || cStamp != cancelledStamp || jobs.isEmpty {
-            trackerStamp = tStamp; cancelledStamp = cStamp
-            let c = Self.readCancelled()
-            jobs = CSV.loadJobs(Paths.tracker).map { var j = $0; j.cancelled = c.contains(j.url); return j }
+        let sStamp = (try? fm.attributesOfItem(atPath: Paths.sentByMe.path))?[.modificationDate] as? Date
+        if tStamp != trackerStamp || cStamp != cancelledStamp || sStamp != sentByMeStamp || jobs.isEmpty {
+            trackerStamp = tStamp; cancelledStamp = cStamp; sentByMeStamp = sStamp
+            let c = Set(Self.readCancelled())
+            var sent: [String: (date: String, note: String)] = [:]
+            for line in Self.readSentByMe() {
+                let f = line.components(separatedBy: "\t")
+                if f.count >= 2 { sent[f[0]] = (f[1], f.count > 2 ? f[2] : "") }
+            }
+            jobs = CSV.loadJobs(Paths.tracker).map { var j = $0
+                j.cancelled = c.contains(j.url)
+                if let s = sent[j.url] { j.sentByMeDate = s.date; j.sentByMeNote = s.note }
+                return j
+            }
         }
         let rStamp = (try? fm.attributesOfItem(atPath: Paths.reports.path))?[.modificationDate] as? Date
         if rStamp != reportsStamp || reports.isEmpty {
@@ -231,6 +243,36 @@ final class AppModel: ObservableObject {
 
     func undoCancel(_ job: Job) {
         writeCancelled(Self.readCancelled().filter { $0 != job.url })
+    }
+
+    // MARK: Sent by me (sent-by-me.txt only)
+
+    static func readSentByMe() -> [String] {
+        ((try? String(contentsOf: Paths.sentByMe, encoding: .utf8)) ?? "")
+            .components(separatedBy: .newlines)
+            .filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
+    }
+
+    private func writeSentByMe(_ lines: [String]) {
+        do {
+            let text = lines.isEmpty ? "" : lines.joined(separator: "\n") + "\n"
+            try text.write(to: Paths.sentByMe, atomically: true, encoding: .utf8)
+        } catch { notice = "Couldn't update sent-by-me.txt: \(error.localizedDescription)" }
+        trackerStamp = nil
+        refresh()
+    }
+
+    func markSent(_ job: Job, on date: Date, note: String) {
+        guard job.canMarkSent else { return }
+        let clean = note.components(separatedBy: .controlCharacters).joined(separator: " ")
+            .trimmingCharacters(in: .whitespaces)
+        var lines = Self.readSentByMe().filter { $0.components(separatedBy: "\t").first != job.url }
+        lines.append([job.url, Lagos.dayString(date), clean].joined(separator: "\t"))
+        writeSentByMe(lines)
+    }
+
+    func undoSent(_ job: Job) {
+        writeSentByMe(Self.readSentByMe().filter { $0.components(separatedBy: "\t").first != job.url })
     }
 
     func open(_ job: Job) {

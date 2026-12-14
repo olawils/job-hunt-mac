@@ -7,6 +7,7 @@ struct JobsView: View {
     @State private var date = "all"
     @State private var category: Job.Category? = nil
     @State private var cancelTarget: Job?
+    @State private var sentTarget: Job?
     @State private var selection: Set<Job.ID> = []
     @State private var showInspector = true
 
@@ -66,7 +67,7 @@ struct JobsView: View {
                 }
             }
             .inspector(isPresented: $showInspector) {
-                JobDetail(job: selected, onCancel: { cancelTarget = $0 })
+                JobDetail(job: selected, onCancel: { cancelTarget = $0 }, onMarkSent: { sentTarget = $0 })
                     .inspectorColumnWidth(min: 260, ideal: 300, max: 420)
                     .background(.ultraThinMaterial)
                     .overlay(alignment: .leading) { Rectangle().fill(Theme.hairline).frame(width: 1) }
@@ -78,6 +79,7 @@ struct JobsView: View {
             } message: { j in
                 Text("\(j.company), \(j.role). The agent will skip it from now on. You can undo this.")
             }
+            .sheet(item: $sentTarget) { j in MarkSentSheet(job: j) }
             .onReceive(NotificationCenter.default.publisher(for: Snapshot.selectFirstJob)) { _ in
                 if let first = rows.first { selection = [first.id] }
             }
@@ -137,6 +139,8 @@ struct JobsView: View {
                 Divider()
                 Button("Copy Apply Link") { JobDetail.copy(j.applyLink) }.disabled(j.applyLink.isEmpty)
                 Divider()
+                if j.canMarkSent { Button("I Sent It…") { sentTarget = j } }
+                if j.sentByMeDate != nil { Button("Undo Sent by Me") { model.undoSent(j) } }
                 if j.category == .cancelled {
                     Button("Undo Cancel") { model.undoCancel(j) }
                 } else if j.category == .sent {
@@ -191,6 +195,7 @@ struct JobDetail: View {
     @EnvironmentObject var model: AppModel
     let job: Job?
     var onCancel: (Job) -> Void = { _ in }
+    var onMarkSent: (Job) -> Void = { _ in }
 
     /// Only ever called from an explicit Copy click.
     static func copy(_ s: String) {
@@ -258,15 +263,24 @@ struct JobDetail: View {
     }
 
     @ViewBuilder private func cancelControl(_ j: Job) -> some View {
-        if j.category == .cancelled {
+        if let d = j.sentByMeDate {
+            VStack(alignment: .leading, spacing: 8) {
+                Text("You sent this on \(d).").foregroundStyle(.secondary)
+                if !j.sentByMeNote.isEmpty { Text(j.sentByMeNote).textSelection(.enabled) }
+                Button("Undo") { model.undoSent(j) }
+            }
+        } else if j.category == .cancelled {
             VStack(alignment: .leading, spacing: 8) {
                 Text("Cancelled. The agent skips this job.").foregroundStyle(.secondary)
                 Button("Undo Cancel") { model.undoCancel(j) }
             }
         } else if j.category == .sent {
             Text("Already sent, can't cancel.").foregroundStyle(.secondary)
-        } else if j.canCancel {
-            Button("Cancel Job…") { onCancel(j) }
+        } else {
+            HStack(spacing: 8) {
+                if j.canMarkSent { Button("I Sent It…") { onMarkSent(j) } }
+                if j.canCancel { Button("Cancel Job…") { onCancel(j) } }
+            }
         }
     }
 
@@ -275,5 +289,37 @@ struct JobDetail: View {
             Text(k).foregroundStyle(.secondary)
             Text(v).textSelection(.enabled)
         }
+    }
+}
+
+/// Records a job the user sent by hand. Writes only sent-by-me.txt.
+struct MarkSentSheet: View {
+    @EnvironmentObject var model: AppModel
+    @Environment(\.dismiss) private var dismiss
+    let job: Job
+    @State private var date = Date()
+    @State private var note = ""
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Mark as sent by you").font(.headline)
+                Text("\(job.company), \(job.role)").foregroundStyle(.secondary).lineLimit(2)
+            }
+            Form {
+                DatePicker("Date", selection: $date, in: ...Date(), displayedComponents: .date)
+                TextField("Note", text: $note, prompt: Text("Applied on their site, emailed HR…"))
+            }
+            .formStyle(.columns)
+            HStack(spacing: 8) {
+                Spacer()
+                Button("Cancel", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
+                Button("Save") { model.markSent(job, on: date, note: note); dismiss() }
+                    .keyboardShortcut(.defaultAction)
+            }
+        }
+        .padding(24)
+        .frame(width: 420)
+        .preferredColorScheme(.dark)
     }
 }

@@ -22,6 +22,8 @@ enum Paths {
     static var logs: URL { dataDir.appendingPathComponent("logs", isDirectory: true) }
     /// One job URL per line; the agent skips these. The app appends and removes lines, never edits the CSV.
     static var cancelled: URL { dataDir.appendingPathComponent("cancelled.txt") }
+    /// "URL<TAB>YYYY-MM-DD<TAB>note" per line: jobs the user sent by hand. The agent skips these.
+    static var sentByMe: URL { dataDir.appendingPathComponent("sent-by-me.txt") }
     static var lock: URL { logs.appendingPathComponent(".running") }
     /// Written by run-daily.sh; the app starts today's session when it sees it.
     static var runRequest: URL { logs.appendingPathComponent(".run-today-request") }

@@ -12,6 +12,9 @@ struct Job: Identifiable, Hashable {
     let notes: String
     /// Set from cancelled.txt, merged over the CSV status.
     var cancelled = false
+    /// Set from sent-by-me.txt: the day the user sent it by hand, and their note.
+    var sentByMeDate: String?
+    var sentByMeNote = ""
 
     /// Declaration order is the display order: Needs you first.
     enum Category: String, CaseIterable, Identifiable, Comparable {
@@ -25,13 +28,17 @@ struct Job: Identifiable, Hashable {
     /// Human label for the status column, e.g. "deferred (himalayas)" -> "Waiting (Himalayas)".
     var canCancel: Bool { category != .sent && category != .cancelled && !url.isEmpty }
 
+    var canMarkSent: Bool { category != .sent && category != .cancelled && !url.isEmpty }
+
     var statusLabel: String {
+        if sentByMeDate != nil { return "Sent (by you)" }
         if category == .waiting, status.lowercased().contains("himalayas") { return "Waiting (Himalayas)" }
         return category.rawValue
     }
 
     /// Why the row has this status: the NEEDS YOU note, else the detail inside the raw status.
     var statusReason: String {
+        if sentByMeDate != nil { return "" }
         if !reason.isEmpty { return reason }
         let s = status
         if let o = s.firstIndex(of: "("), let c = s.lastIndex(of: ")"), o < c {
@@ -59,6 +66,7 @@ struct Job: Identifiable, Hashable {
 
     var category: Category {
         let s = status.lowercased()
+        if sentByMeDate != nil { return .sent }
         let sent = s.hasPrefix("submitted") || s.hasPrefix("emailed")
         if cancelled && !sent { return .cancelled }
         if s.hasPrefix("submitted") || s.hasPrefix("emailed") { return .sent }
